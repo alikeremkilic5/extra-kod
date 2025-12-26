@@ -1,0 +1,162 @@
+from flask import Flask, render_template_string
+import sqlite3
+import json
+
+app = Flask(__name__)
+DB_FILE = "ali_geri_donusum.db"
+
+# HTML tek sayfa şablonu
+HTML_TEMPLATE = """
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Ali Geri Dönüşüm</title>
+    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { margin:0; padding:0; font-family:'Roboto', sans-serif; background: linear-gradient(135deg, #e0f7fa, #a7ffeb);}
+        header { background:#00796b; color:white; padding:20px; text-align:center; font-size:28px; font-weight:bold; box-shadow:0 5px 10px rgba(0,0,0,0.2);}
+        .container { max-width: 1000px; margin: 20px auto; padding: 20px;}
+        .card { background:white; border-radius:15px; padding:20px; margin-bottom:20px; box-shadow:0 5px 15px rgba(0,0,0,0.1); transition: transform 0.2s;}
+        .card:hover { transform: translateY(-5px); }
+        h2 { color:#00796b; text-align:center; }
+        table { width:100%; border-collapse: collapse; margin-top:10px; }
+        th, td { padding:12px; text-align:center; border-bottom:1px solid #ddd; }
+        .hint { font-style: italic; color:#004d40; margin-top:10px; text-align:center; font-size:18px; }
+        .badge { font-size:24px; margin:0 3px; display:inline-block; }
+        button { margin-top:10px; padding:10px 20px; background:#00796b; color:white; border:none; border-radius:10px; cursor:pointer; font-weight:bold; }
+        .xp-bar { width: 100%; background: #ccc; border-radius: 10px; height: 25px; margin-bottom: 10px; overflow:hidden; }
+        .xp-progress { height: 25px; background: #4CAF50; border-radius: 10px; transition: width 1s; }
+        canvas { margin-top:20px; }
+    </style>
+</head>
+<body>
+    <header>♻️ Ali Geri Dönüşüm</header>
+    <div class="container">
+
+        <!-- Liderlik Tablosu -->
+        <div class="card">
+            <h2>Liderlik Tablosu</h2>
+            <table id="leaderboard">
+                <tr><th>#</th><th>Kullanıcı</th><th>XP</th><th>Seviye</th><th>Rozetler</th></tr>
+                {% for i, user in enumerate(users,1) %}
+                <tr>
+                    <td>{{ i }}</td>
+                    <td>{{ user.user_id }}</td>
+                    <td>{{ user.xp }}</td>
+                    <td>{{ user.level }}</td>
+                    <td>{{ ' '.join(user.badges) if user.badges else 'Yok' }}</td>
+                </tr>
+                {% endfor %}
+            </table>
+        </div>
+
+        <!-- Günlük İpucu -->
+        <div class="card">
+            <h2>Günlük İpucu</h2>
+            <div id="hint" class="hint"></div>
+            <button onclick="newHint()">Yeni İpucu</button>
+        </div>
+
+        <!-- Özellik Bul -->
+        <div class="card">
+            <h2>Özellik Bul</h2>
+            <div id="feature-finder" class="hint">💡 Buradan kendi ipucu ve görev önerinizi görebilirsiniz.</div>
+            <button onclick="featureFinder()">Özellik Bul</button>
+        </div>
+
+        <!-- Profil Özet (ilk kullanıcı örnek) -->
+        <div class="card">
+            <h2>Profil Özet: {{ profile.user_id }}</h2>
+            <p>Seviye: <span id="profile-level">{{ profile.level }}</span>, XP: <span id="profile-xp">{{ profile.xp }}</span></p>
+            <div class="xp-bar"><div class="xp-progress" id="xp-progress" style="width:{{ xp_percent }}%;"></div></div>
+            <p>Rozetler: <span id="profile-badges">{{ ' '.join(profile.badges) if profile.badges else 'Yok' }}</span></p>
+            <canvas id="xpChart" width="400" height="200"></canvas>
+        </div>
+
+    </div>
+
+<script>
+    // Günlük ipucu
+    const hints = [
+        "Poşet yerine bez çanta kullan!",
+        "Sebze kabuklarını kompost yap!",
+        "Elektrikli cihazları fişten çek!",
+        "Yemekleri ihtiyacın kadar al!",
+        "Artıkları dondur!"
+    ];
+    function newHint(){document.getElementById("hint").innerText = "💡 " + hints[Math.floor(Math.random()*hints.length)];}
+    newHint();
+
+    // Özellik Bul
+    const tasks = [
+        "Bugün plastik şişe kullanma.",
+        "Poşet yerine bez çanta kullan.",
+        "Yemek artığını çöpe atma.",
+        "Sebze kabuklarını değerlendir.",
+        "Bugün dışarıdan yemek söyleme."
+    ];
+    const featureHints = [
+        "Bez çanta kullan.",
+        "Şişeleri tekrar kullan.",
+        "Compost yap.",
+        "Yemekleri ihtiyacın kadar al.",
+        "Elektrikli cihazları fişten çek."
+    ];
+    function featureFinder(){
+        const task = tasks[Math.floor(Math.random()*tasks.length)];
+        const hint = featureHints[Math.floor(Math.random()*featureHints.length)];
+        document.getElementById("feature-finder").innerHTML = `💡 ${hint}<br>📅 ${task}`;
+    }
+
+    // XP Grafiği
+    const xpHistory = {{ xp_history|safe }};
+    const ctx = document.getElementById('xpChart').getContext('2d');
+    new Chart(ctx,{
+        type:'line',
+        data:{
+            labels: xpHistory.map(h=>h.date),
+            datasets:[{
+                label:'Günlük XP',
+                data: xpHistory.map(h=>h.xp),
+                borderColor:'#00796b',
+                backgroundColor:'rgba(0,121,107,0.2)',
+                fill:true,
+                tension:0.3,
+                pointRadius:5,
+                pointHoverRadius:8
+            }]
+        },
+        options:{
+            responsive:true,
+            animation:{duration:1500, easing:'easeOutBounce'},
+            plugins:{tooltip:{enabled:true}}
+        }
+    });
+</script>
+</body>
+</html>
+"""
+
+@app.route("/")
+def index():
+    conn = sqlite3.connect(DB_FILE)
+    conn.row_factory = sqlite3.Row
+    c = conn.cursor()
+    # Liderlik tablosu
+    c.execute("SELECT * FROM users ORDER BY xp DESC LIMIT 10")
+    users_raw = c.fetchall()
+    users = []
+    for u in users_raw:
+        badges = u["badges"].split(",") if u["badges"] else []
+        users.append({"user_id":u["user_id"],"xp":u["xp"],"level":u["level"],"badges":badges})
+    # Profil özet: ilk kullanıcı örnek
+    profile = users[0] if users else {"user_id":"N/A","xp":0,"level":1,"badges":[]}
+    c.execute("SELECT xp_history FROM users WHERE user_id=?", (profile["user_id"],))
+    row = c.fetchone()
+    xp_history = json.loads(row["xp_history"]) if row and row["xp_history"] else []
+    xp_percent = min(profile["xp"]/(profile["level"]*50)*100,100)
+    return render_template_string(HTML_TEMPLATE, users=users, profile=profile, xp_history=xp_history, xp_percent=xp_percent)
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000)
